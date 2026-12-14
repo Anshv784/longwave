@@ -12,9 +12,10 @@ import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { Buffer } from "buffer";
 import * as L from "../../src/chain/longwave";
 import { getAccount, land, latestBlockhash, rpc, submit } from "../../src/chain/send";
-import { CoinGecko, type CoinInfo, type Stream } from "./coingecko";
-import { measure, type Coverage } from "./coverage";
+import { CoinGecko, type Stream } from "./coingecko";
+import { measure } from "./coverage";
 import { Refusal, type Env } from "./env";
+import type { CoinInfo, Coverage, FeedMeta } from "../../src/types";
 
 const WATCH_MS = 60_000;
 const PIN_MS = 24 * 3_600_000;
@@ -25,20 +26,13 @@ const MAX_FEEDS = 60;
 const SPONSORED_PER_DAY = 40;
 const SPONSORED_PER_VISITOR = 4;
 const MIN_RESERVE = 1_000;
+/** The stream can go quiet for minutes while a coin still trades, so quiet feeds are looked up too. */
+const QUIET_MS = 12_000;
+/** The REST API may answer with a price this old. */
+const REST_LAG_MS = 15_000;
 const HOUSEKEEPING_MS = 15 * 60_000;
 const COVERAGE_MS = 60 * 60_000;
 
-export interface FeedMeta {
-  mint: string;
-  address: string;
-  symbol: string;
-  name: string;
-  image: string | null;
-  opener: string;
-  openedAt: number;
-  openTx: string | null;
-  pinnedUntil: number;
-}
 interface Live {
   meta: FeedMeta;
   watchedUntil: number;
@@ -46,6 +40,8 @@ interface Live {
   next: { price: number; atMs: number } | null;
   lastAt: number;
   sent: number;
+  /** What the REST API said last time we asked, and when that was. */
+  looked: { price: number; at: number } | null;
 }
 
 export class Publisher extends DurableObject<Env> {
@@ -62,6 +58,7 @@ export class Publisher extends DurableObject<Env> {
   private reserveAt = 0;
   private housekeptAt = 0;
   private coverage: Coverage | null = null;
+  private ridgeCache: { rows: { symbol: string; mint: string | null; live: boolean; p: number[] }[]; at: number } | null = null;
   private coverageJob: Promise<Coverage> | null = null;
   private addresses: { map: Map<string, string>; at: number } | null = null;
   private trending: { coins: CoinInfo[]; at: number } | null = null;
@@ -76,7 +73,7 @@ export class Publisher extends DurableObject<Env> {
   }
 
   private remember(meta: FeedMeta) {
-    const live: Live = { meta, watchedUntil: 0, reserveUsd: 0, next: null, lastAt: 0, sent: 0 };
+    const live: Live = { meta, watchedUntil: 0, reserveUsd: 0, next: null, lastAt: 0, sent: 0, looked: null };
     this.feeds.set(meta.mint, live);
     return live;
   }
@@ -146,6 +143,24 @@ export class Publisher extends DurableObject<Env> {
       return this.coverage;
     })().finally(() => (this.coverageJob = null));
     return this.coverage ?? this.coverageJob;
+  }
+
+  /** The week's shape of the busiest coins, 96 points each, scaled 0 to 1000. */
+  async ridges() {
+    if (this.ridgeCache && Date.now() - this.ridgeCache.at < COVERAGE_MS) return this.ridgeCache.rows;
+    const [table, coins] = await Promise.all([this.coverageTable(), this.cg.sparklines(140)]);
+    const cover = new Map(table.rows.map((r) => [r.id, r]));
+    const rows = coins.flatMap((c) => {
+      const p = c.sparkline_in_7d?.price ?? [];
+      if (p.length < 96) return [];
+      const pts = Array.from({ length: 96 }, (_, i) => p[Math.floor((i / 95) * (p.length - 1))]);
+      const lo = Math.min(...pts);
+      const hi = Math.max(...pts);
+      const span = Math.max(hi - lo, hi * 0.04); // a stablecoin should look flat
+      return [{ symbol: c.symbol.toUpperCase(), mint: cover.get(c.id)?.mint ?? null, live: cover.get(c.id)?.cover === "live", p: pts.map((v) => Math.round(((v - lo) / span) * 1000)) }];
+    });
+    this.ridgeCache = { rows, at: Date.now() };
+    return rows;
   }
 
   walletHoldings(address: string) {
@@ -280,14 +295,22 @@ export class Publisher extends DurableObject<Env> {
     }
     if (!this.stream) await this.openStream();
     this.resubscribe();
-    if (Date.now() - this.reserveAt > 60_000 || active.some((f) => !f.reserveUsd)) {
-      this.reserveAt = Date.now();
+    const now = Date.now();
+    const quiet = active.some((f) => f.watchedUntil > now && now - f.lastAt > QUIET_MS);
+    if (quiet || now - this.reserveAt > 60_000 || active.some((f) => !f.reserveUsd)) {
+      this.reserveAt = now;
       for (const c of await this.cg.tokens(active.map((f) => f.meta.mint))) {
         const f = this.feeds.get(c.mint);
         if (!f) continue;
         f.reserveUsd = c.reserveUsd;
-        // First look after sleeping: don't wait for the next trade to show a price.
-        if (!f.lastAt && !f.next && c.priceUsd) f.next = { price: c.priceUsd, atMs: Date.now() - 1_000 };
+        if (!c.priceUsd) continue;
+        const before = f.looked;
+        f.looked = { price: c.priceUsd, at: now };
+        // Asleep until now: start from this price. Otherwise a different answer means it moved since
+        // we last asked, so that is the time it gets. A price may look older than it is, never newer.
+        const fresh = !before || now - before.at > 90_000;
+        const atMs = fresh ? now - REST_LAG_MS : before.price !== c.priceUsd ? before.at : 0;
+        if (atMs > f.lastAt && !f.next) f.next = { price: c.priceUsd, atMs };
       }
       this.soon();
     }

@@ -9,6 +9,7 @@ import { PublicKey } from "@solana/web3.js";
 import { Buffer } from "buffer";
 import { rpc } from "../../src/chain/send";
 import type { CoinGecko } from "./coingecko";
+import type { Cover, Coverage, Row } from "../../src/types";
 
 const ORACLE = new PublicKey("PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd");
 const FEED_LIST = "https://raw.githubusercontent.com/magicblock-labs/oracle-template/main/pyth_lazer_list.json";
@@ -18,24 +19,6 @@ const STALE_S = 120;
  * price check below still has to agree. */
 const SAME_PRICE: Record<string, string> = { WSOL: "SOL", WBTC: "BTC", CBBTC: "BTC", TBTC: "BTC", ZBTC: "BTC", FBTC: "BTC", WETH: "ETH", SPX: "SPX6900" };
 
-export type Cover = "live" | "stale" | "other-coin" | "none";
-export interface Row {
-  id: string;
-  mint: string | null;
-  symbol: string;
-  name: string;
-  image: string;
-  marketCap: number;
-  volume24h: number;
-  change24h: number;
-  cover: Cover;
-  feed: string | null;
-}
-export interface Coverage {
-  at: number;
-  rows: Row[];
-  checkedFeeds: number;
-}
 
 interface LazerFeed {
   pyth_lazer_id: number;
@@ -77,7 +60,7 @@ export async function measure(cg: CoinGecko, addresses: Map<string, string>, pag
   const coins = markets.flat();
   const candidates = coins.map((c) => {
     const t = c.symbol.toUpperCase();
-    return byTicker.get(t) ?? byTicker.get(SAME_PRICE[t]) ?? null;
+    return byTicker.get(SAME_PRICE[t] ?? t) ?? null;
   });
   const wanted = [...new Set(candidates.filter((f) => f !== null))];
   const seen = new Map<number, { price: number; at: number }>();

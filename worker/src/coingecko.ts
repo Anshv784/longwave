@@ -1,19 +1,10 @@
 import { Refusal } from "./env";
+import type { CoinInfo } from "../../src/types";
 
 const API = "https://pro-api.coingecko.com/api/v3";
 const STREAM = "https://stream.coingecko.com/v1";
 const CHANNEL = JSON.stringify({ channel: "OnchainSimpleTokenPrice" });
 
-export interface CoinInfo {
-  mint: string;
-  id: string | null;
-  symbol: string;
-  name: string;
-  image: string | null;
-  priceUsd: number | null;
-  reserveUsd: number;
-  volume24h: number;
-}
 export interface Market {
   id: string;
   symbol: string;
@@ -89,6 +80,13 @@ export class CoinGecko {
   /** `/coins/markets`: Solana coins by 24-hour volume. */
   markets(page: number) {
     return this.get<Market[]>(`/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=250&page=${page}`).then((r) => r ?? []);
+  }
+
+  /** The same list with a week of prices, for the landing page's drawing. */
+  sparklines(count: number) {
+    return this.get<(Market & { sparkline_in_7d: { price: number[] } })[]>(
+      `/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=${count}&page=1&sparkline=true`,
+    ).then((r) => r ?? []);
   }
 
   /** `/coins/list`: which Solana address belongs to which coin. */

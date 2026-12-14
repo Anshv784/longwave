@@ -38,6 +38,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
     if (path === "/feeds") return json(await pub.list());
     if (path === "/trending") return json(await pub.trendingCoins(), 200, 30);
     if (path === "/coverage") return json(await pub.coverageTable(), 200, 300);
+    if (path === "/ridges") return json(await pub.ridges(), 200, 600);
     if (path === "/search") {
       const q = (url.searchParams.get("q") ?? "").trim().slice(0, 64);
       if (q.length < 2) return json([]);
