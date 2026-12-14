@@ -1,0 +1,14 @@
+node_modules
+target
+.next
+.vercel
+.wrangler
+.env
+.env.*
+!.env.example
+keys/
+*.tsbuildinfo
+.DS_Store
+next-env.d.ts
+test-ledger
+.dev.vars

@@ -1,0 +1,14 @@
+[workspace]
+members = ["programs/*"]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"
+strip = true
+# The price maths uses checked and saturating operations explicitly; this catches anything missed.
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+debug = 0
