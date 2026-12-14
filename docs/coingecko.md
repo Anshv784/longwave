@@ -18,7 +18,7 @@ The stream sends a price about a second after CoinGecko computes it. Polling onc
 
 ## When the stream goes quiet
 
-In our tests the stream sometimes said nothing about a busy coin for a minute or two, while its price kept moving. So while someone is watching a feed, a coin that has been quiet for 12 seconds is also looked up through the REST API, about every ten seconds.
+In our tests the stream sometimes said nothing about a busy coin for a minute or two, while its price kept moving. So while someone is watching a feed, a coin that the stream hasn't mentioned for 45 seconds is looked up through the REST API instead, about every ten seconds, until the stream speaks again.
 
 That API doesn't say when a price changed. If the answer differs from last time, it changed at some point since we last asked, so it gets the time of that earlier look. A price can look a little older than it is, but not newer.
 

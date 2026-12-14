@@ -26,8 +26,9 @@ const MAX_FEEDS = 60;
 const SPONSORED_PER_DAY = 40;
 const SPONSORED_PER_VISITOR = 4;
 const MIN_RESERVE = 1_000;
-/** The stream can go quiet for minutes while a coin still trades, so quiet feeds are looked up too. */
-const QUIET_MS = 12_000;
+/** The stream can go quiet for minutes while a coin still trades, so quiet feeds are looked up too.
+ * Not sooner: the two sources differ by a fraction of a percent, and switching between them looks like volatility. */
+const QUIET_MS = 45_000;
 /** The REST API may answer with a price this old. */
 const REST_LAG_MS = 15_000;
 const HOUSEKEEPING_MS = 15 * 60_000;
@@ -40,6 +41,8 @@ interface Live {
   next: { price: number; atMs: number } | null;
   lastAt: number;
   sent: number;
+  /** When the stream last mentioned this coin. */
+  streamedAt: number;
   /** What the REST API said last time we asked, and when that was. */
   looked: { price: number; at: number } | null;
 }
@@ -73,7 +76,7 @@ export class Publisher extends DurableObject<Env> {
   }
 
   private remember(meta: FeedMeta) {
-    const live: Live = { meta, watchedUntil: 0, reserveUsd: 0, next: null, lastAt: 0, sent: 0, looked: null };
+    const live: Live = { meta, watchedUntil: 0, reserveUsd: 0, next: null, lastAt: 0, sent: 0, streamedAt: 0, looked: null };
     this.feeds.set(meta.mint, live);
     return live;
   }
@@ -296,14 +299,17 @@ export class Publisher extends DurableObject<Env> {
     if (!this.stream) await this.openStream();
     this.resubscribe();
     const now = Date.now();
-    const quiet = active.some((f) => f.watchedUntil > now && now - f.lastAt > QUIET_MS);
+    const quiet = active.some((f) => f.watchedUntil > now && now - f.streamedAt > QUIET_MS);
     if (quiet || now - this.reserveAt > 60_000 || active.some((f) => !f.reserveUsd)) {
       this.reserveAt = now;
       for (const c of await this.cg.tokens(active.map((f) => f.meta.mint))) {
         const f = this.feeds.get(c.mint);
         if (!f) continue;
         f.reserveUsd = c.reserveUsd;
-        if (!c.priceUsd) continue;
+        if (!c.priceUsd || now - f.streamedAt < QUIET_MS) {
+          f.looked = null;
+          continue;
+        }
         const before = f.looked;
         f.looked = { price: c.priceUsd, at: now };
         // Asleep until now: start from this price. Otherwise a different answer means it moved since
@@ -328,6 +334,7 @@ export class Publisher extends DurableObject<Env> {
         price: (mint, price, atMs) => {
           this.stats.streamed++;
           const f = this.feeds.get(mint);
+          if (f) f.streamedAt = Date.now();
           if (f && atMs >= f.lastAt) {
             f.next = { price, atMs: Math.min(atMs, Date.now()) };
             this.soon();
