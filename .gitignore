@@ -12,3 +12,4 @@ keys/
 next-env.d.ts
 test-ledger
 .dev.vars
+dist
