@@ -1,7 +1,8 @@
 /** The whole life of a feed on devnet and MagicBlock's hosted rollup. Run: pnpm e2e */
 import { readFileSync } from "node:fs";
-import { Connection, Keypair, SystemProgram, Transaction, sendAndConfirmTransaction, type TransactionInstruction } from "@solana/web3.js";
+import { Connection, Keypair, SystemProgram, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import * as L from "../src/chain/longwave";
+import { send } from "../src/chain/send";
 
 const payer = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(process.env.PUBLISHER_KEYPAIR ?? "keys/publisher.json", "utf8"))));
 const base = new Connection(process.env.BASE_RPC ?? L.BASE_RPC, "confirmed");
@@ -18,6 +19,11 @@ const until = async (f: () => Promise<boolean>, ms = 60_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(700)) if (await f().catch(() => false)) return true;
   return false;
 };
+async function solana(ixs: TransactionInstruction[], signers: Keypair[]) {
+  const r = await send(base.rpcEndpoint, ixs, signers);
+  if (r.err) throw new Error(`${r.sig} ${JSON.stringify(r.err)}`);
+  return r.sig;
+}
 async function roll(ixs: TransactionInstruction[], signer = payer) {
   const tx = new Transaction().add(...ixs);
   tx.feePayer = signer.publicKey;
@@ -36,8 +42,8 @@ const read = async () => L.decodeFeed((await er.getAccountInfo(feed))!.data);
 
 // Someone other than the publisher opens the feed and pays for it.
 const opener = Keypair.generate();
-await sendAndConfirmTransaction(base, new Transaction().add(SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: opener.publicKey, lamports: 30_000_000 })), [payer]);
-const opened = await sendAndConfirmTransaction(base, new Transaction().add(L.openFeedIx(mint, payer.publicKey, opener.publicKey), L.delegateFeedIx(mint, payer.publicKey, opener.publicKey)), [opener, payer]);
+await solana([SystemProgram.transfer({ fromPubkey: payer.publicKey, toPubkey: opener.publicKey, lamports: 30_000_000 })], [payer]);
+const opened = await solana([L.openFeedIx(mint, payer.publicKey, opener.publicKey), L.delegateFeedIx(mint, payer.publicKey, opener.publicKey)], [opener, payer]);
 console.log(`     deposit ${(0.03 - (await base.getBalance(opener.publicKey)) / 1e9).toFixed(5)} SOL`);
 ok("open and delegate in one Solana transaction", true, opened);
 ok("Solana shows the delegation program as owner", (await base.getAccountInfo(feed))!.owner.equals(L.DELEGATION_PROGRAM));
@@ -83,8 +89,8 @@ ok("the opener can retire it", !gone.err, gone.sig + " " + JSON.stringify(gone.e
 ok("the feed comes back to Solana", await until(async () => (await base.getAccountInfo(feed))!.owner.equals(L.PROGRAM_ID), 90_000));
 const b = L.decodeFeed((await base.getAccountInfo(feed))!.data);
 ok("no price was written to Solana", b.raw === 0n && b.avg1m === 0 && b.updates === 0 && b.trail.length === 0);
-await sendAndConfirmTransaction(base, new Transaction().add(L.closeFeedIx(mint, payer.publicKey, opener.publicKey)), [opener]);
+await solana([L.closeFeedIx(mint, payer.publicKey, opener.publicKey)], [opener]);
 ok("close returns the deposit to the opener", (await base.getAccountInfo(feed)) === null, `${(await base.getBalance(opener.publicKey)) / 1e9} SOL back of 0.03`);
-await sendAndConfirmTransaction(base, new Transaction().add(SystemProgram.transfer({ fromPubkey: opener.publicKey, toPubkey: payer.publicKey, lamports: (await base.getBalance(opener.publicKey)) - 5000 })), [opener]);
+await solana([SystemProgram.transfer({ fromPubkey: opener.publicKey, toPubkey: payer.publicKey, lamports: (await base.getBalance(opener.publicKey)) - 5000 })], [opener]);
 console.log(`\n${n} checks passed. Balance ${(await base.getBalance(payer.publicKey)) / 1e9} SOL`);
 process.exit(0);

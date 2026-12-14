@@ -1,0 +1,11 @@
+{
+  "name": "longwave",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [{ "name": "PUBLISHER", "class_name": "Publisher" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Publisher"] }]
+  // Secrets: COINGECKO_API_KEY, PUBLISHER_KEY (the 64-number array from keys/publisher.json)
+}
